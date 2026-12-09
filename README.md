@@ -2,6 +2,8 @@
 
 Lightweight Python helpers to annotate untargeted metabolomics feature tables for LC-MS and GC-MS. The package ships with bundled reference libraries (HMDB- and T3DB-derived LC masses/formulas, an RT-aware LC library, and a GC library with RT anchors or your own library) and matching routines that return best hits plus candidate lists.
 
+Web app: [annot.dev](https://annot.dev)
+
 ## Installation
 
 ```bash
