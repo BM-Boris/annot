@@ -89,3 +89,9 @@ results_gc = run_gc("features_gc.csv", sep=",", library_path="my_gc.csv")
 - Keep input RT units consistent (seconds throughout).  
 - Lower `mz_diff`/`time_diff` to tighten matches; increase when instrument error is higher.  
 - Save outputs via the `save` argument to capture the annotated table as CSV.
+
+## License
+
+The ANNOT source code is licensed under the MIT License.
+Bundled third-party chemical databases and reference
+libraries are subject to their respective licensing terms.
