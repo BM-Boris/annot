@@ -51,7 +51,7 @@ results_gc = run_gc(
 - Matching: `mz_diff=5e-6` (5 ppm), `time_diff=0.05` (5% RT). RT error must also be under 45 seconds after shift correction. For Annot, `shift="auto"` uses Glutamine; a numeric shift is in seconds.
 - **Refinement:** With feature RT, `run_lc` reranks candidates by default using other adducts within `time_range=2.0` seconds. Maximum extra error vs. the original top hit: `max_ppm_increase=1.0` ppm and, for RT libraries, `max_rt_increase=2.0` seconds. Set `refine=False` to disable.
 - **Expansion:** With library RT, refinement also looks for adducts among unmatched peaks. `annotation_source` distinguishes `reference` from `adduct_expansion`. Inferred hits use predicted m/z for ppm and leave `distance` blank.
-- Output: `mz`, `rt` (when used), `annotation`, `adduct`, `ppm_error`, `formula`, `distance`, `candidates`. Refinement adds the count (`ion_support`) and list (`ion_list`) of other adducts.
+- Output: `mz`, `rt` (when used), `annotation`, `adduct`, `ppm_error`, `formula`, `distance`, `candidates`. Refinement counts (`adduct_support`) and lists (`adduct_list`) other co-eluting adducts.
 
 ## GC-MS annotation
 
@@ -81,10 +81,10 @@ results_lc = run_lc("features_lc.csv", sep=",", library_path="my_lc.csv")
 results_gc = run_gc("features_gc.csv", sep=",", library_path="my_gc.csv")
 ```
 
-- LC: required `mz`, `name`; optional `rt`, `adduct`, `formula`. Populated `rt` enables RT matching; absent or entirely blank `rt` means m/z-only matching. Partially missing RT is rejected.
+- LC: required `mz`, `name`; optional `rt`, `adduct`, `formula`. Refinement requires library `adduct` labels and feature `rt`. For RT matching, fill in every library `rt`; otherwise omit it or leave it blank throughout.
 - GC: required `mz`, `rt`, `name`, `ion`. Use ion labels such as `mz0`, `mz1`, `mz2`; existing grouping rules apply.
 - Column order does not matter. `mz` is ion m/z, not neutral mass; `rt` is in seconds. Numeric values must be finite and positive; names and GC ion labels must be non-empty.
-- For LC, `library_path` overrides `lib`. Direct matches ignore `ion_mode` and `adducts`. Refinement requires `adduct` labels; `ion_mode` sets the polarity for expansion.
+- For LC, `library_path` overrides `lib`. Direct matches ignore `ion_mode` and `adducts`; `ion_mode` sets the polarity for expansion.
 - `shift="auto"` uses zero for user libraries; set a numeric shift in seconds to correct RT drift.
 
 ## Tips

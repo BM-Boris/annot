@@ -193,7 +193,7 @@ def run_lc(
           * ppm_error (for the best hit)
           * formula (chemical formula of the best hit, if available)
           * candidates: ranked matches, best first
-          * ion_support and ion_list when refined
+          * adduct_support and adduct_list when refined
           * annotation_source for refined RT library matches
     """
     lib = lib.lower()
@@ -449,8 +449,8 @@ def run_lc(
     features["distance"] = [c.get("dist" if uses_rt else "ppm") for c in best]
     features["candidates"] = candidates_all
     if refine:
-        features["ion_support"] = [c.get("ion_support", 0) for c in best]
-        features["ion_list"] = [c.get("ion_list") for c in best]
+        features["adduct_support"] = [c.get("adduct_support", 0) for c in best]
+        features["adduct_list"] = [c.get("adduct_list") for c in best]
         if uses_rt:
             features["annotation_source"] = "reference"
             if expanded:

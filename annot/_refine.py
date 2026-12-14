@@ -68,8 +68,8 @@ def _refine_lc(candidates, rt, time_range, max_ppm_increase):
                     if j != i and adduct != c["adduct"]:
                         options[adduct].add(j)
             support = _distinct_support(options)
-            c["ion_list"] = support
-            c["ion_support"] = len(support)
+            c["adduct_list"] = support
+            c["adduct_support"] = len(support)
             ions = {c["adduct"], *support}
             c["ranking_support"] = 0 if ions == {"[M+H]+", "[M+NH4]+"} else len(support)
 
@@ -125,14 +125,14 @@ def _refine_lc_ref(candidates, mz, rt, ion_mode, mz_diff, time_range,
                 unsupported.add(str(c["adduct"]))
             if a not in cache:
                 cache[a] = find_hits(i, a)
-            c["ion_support"] = len(cache[a])
-            c["ion_list"] = sorted(cache[a])
+            c["adduct_support"] = len(cache[a])
+            c["adduct_list"] = sorted(cache[a])
 
         ppm_limit = cs[0]["ppm"] + max_ppm_increase
         rt_limit = cs[0]["_rt_error"] + max_rt_increase
         cs.sort(key=lambda c: (
             c["ppm"] > ppm_limit or c["_rt_error"] > rt_limit,
-            -c["ion_support"], c["dist"],
+            -c["adduct_support"], c["dist"],
         ))
         for c in cs:
             del c["_rt_error"]
@@ -148,7 +148,7 @@ def _refine_lc_ref(candidates, mz, rt, ion_mode, mz_diff, time_range,
                              if k != b and abs(rt[v] - rt[j]) <= time_range)
             pending[j].append({
                 "name": best["name"], "adduct": b, "formula": best["formula"],
-                "ppm": ppm, "ion_support": len(support), "ion_list": support,
+                "ppm": ppm, "adduct_support": len(support), "adduct_list": support,
                 "anchor_mz": float(mz[i]), "anchor_rt": float(rt[i]), "anchor_adduct": a,
             })
 
@@ -156,7 +156,7 @@ def _refine_lc_ref(candidates, mz, rt, ion_mode, mz_diff, time_range,
         warn("Skipped unsupported reference adducts: " + ", ".join(sorted(unsupported)),
              stacklevel=2)
     for j, cs in pending.items():
-        cs.sort(key=lambda c: (-c["ion_support"], c["ppm"]))
+        cs.sort(key=lambda c: (-c["adduct_support"], c["ppm"]))
         unique = {}
         for c in cs:
             unique.setdefault((c["name"], c["formula"], c["adduct"]), c)
