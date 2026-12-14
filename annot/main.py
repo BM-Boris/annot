@@ -3,6 +3,8 @@ import numpy as np
 from tqdm import tqdm
 from importlib import resources
 
+from ._refine import _ADDUCTS, _refine_lc, _refine_lc_ref
+
 
 def _read_csv_with_fallback(path) -> pd.DataFrame:
     for enc in ("utf-8", "latin-1"):
@@ -130,6 +132,10 @@ def run_lc(
     shift: str | float = "auto",
     show_progress: bool = True,
     library_path: str | None = None,
+    refine: bool = True,
+    time_range: float = 2.0,
+    max_ppm_increase: float = 1.0,
+    max_rt_increase: float = 2.0,
 ) -> pd.DataFrame:
     """
     Annotate LC-MS data by matching m/z features to a mass-only library
@@ -167,6 +173,15 @@ def run_lc(
     library_path : str or None, default None
         User CSV overriding lib: required mz/name, optional rt/adduct/formula.
         mz is ion m/z; a populated rt column enables RT matching in seconds.
+    refine : bool, default True
+        Use co-eluting adducts to rerank candidates when feature RT and
+        adduct labels are available. RT libraries also expand direct matches.
+    time_range : float, default 2.0
+        Maximum RT difference in seconds between supporting features.
+    max_ppm_increase : float, default 1.0
+        Maximum extra mass error in ppm relative to the original top hit.
+    max_rt_increase : float, default 2.0
+        Maximum extra RT error in seconds for RT-based matches.
 
     Returns
     -------
@@ -177,7 +192,9 @@ def run_lc(
           * adduct (best adduct)
           * ppm_error (for the best hit)
           * formula (chemical formula of the best hit, if available)
-          * candidates: all matches within mz_diff, sorted by ppm or distance
+          * candidates: ranked matches, best first
+          * ion_support and ion_list when refined
+          * annotation_source for refined RT library matches
     """
     lib = lib.lower()
     if library_path is not None:
@@ -202,14 +219,22 @@ def run_lc(
     if mz_col not in features.columns:
         raise ValueError(f"mz_col '{mz_col}' not found in feature table")
 
-    if not uses_rt:
-        features = features[[mz_col]].astype("float64")
-    else:
-        if rt_col not in features.columns:
-            raise ValueError(
-                f"rt_col '{rt_col}' not found in feature table for {lib} lib"
-            )
-        features = features[[mz_col, rt_col]].astype("float64")
+    if uses_rt and rt_col not in features.columns:
+        raise ValueError(f"rt_col '{rt_col}' not found in feature table for {lib} lib")
+    refine = refine and rt_col in features.columns
+    if refine and lib == "custom":
+        refine = lib_lc["adduct"].fillna("").astype(str).str.strip().ne("").any()
+    if (uses_rt or refine) and mz_col == rt_col:
+        raise ValueError("Select different m/z and RT columns.")
+    features = features[[mz_col, rt_col] if uses_rt or refine else [mz_col]].astype("float64")
+    if refine:
+        if not np.isfinite(features[rt_col]).all():
+            raise ValueError("RT must contain finite numeric values.")
+        if not all(np.isfinite(x) and x >= 0 for x in
+                   (time_range, max_ppm_increase, max_rt_increase)):
+            raise ValueError("Refinement tolerances must be finite and non-negative.")
+        if not 0 < mz_diff < 1:
+            raise ValueError("mz_diff must be between 0 and 1.")
 
     mz_array = features[mz_col].to_numpy()
 
@@ -265,7 +290,6 @@ def run_lc(
             lib_lc[rt_ref_col],
             errors="coerce",
         ).to_numpy()
-        time_array = features[rt_col].to_numpy()
 
     lib_name_array = lib_lc[name_col].astype(str).to_numpy()
     lib_formula_array = (
@@ -275,25 +299,7 @@ def run_lc(
 
     # Configure adducts (mass-only LC modes)
     if lib in {"hmdb", "t3db"}:
-        proton = 1.007276
-        mass_Na = 22.989218
-        mass_NH4 = 18.033823
-        mass_K = 38.963158
-        mass_Cl = 34.969402
-
-        if ion_mode == "pos":
-            default_adducts = {
-                "[M+H]+": (proton, 1),
-                "[M+Na]+": (mass_Na, 1),
-                "[M+NH4]+": (mass_NH4, 1),
-                "[M+K]+": (mass_K, 1),
-            }
-        else:
-            default_adducts = {
-                "[M-H]-": (-proton, 1),
-                "[M-2H]2-": (-2 * proton, 2),
-                "[M+Cl]-": (mass_Cl, 1),
-            }
+        default_adducts = _ADDUCTS[ion_mode]
 
         if adducts is not None:
             used_adducts = {k: v for k, v in default_adducts.items() if k in adducts}
@@ -359,19 +365,9 @@ def run_lc(
             rt_shift = float(shift)
             print(f"[LC] Manual RT shift applied: {rt_shift} sec")
 
-    annotations: list[str | None] = []
-    adduct_hits: list[str | None] = []
-    ppm_best: list[float | None] = []
-    best_formulas: list[str | None] = []
-    best_distances: list[float | None] = []
     candidates_all: list[list[dict] | None] = []
 
     for i_feat, mz in enumerate(tqdm(mz_array,disable=not show_progress)):
-        best_distance = None
-        best_ppm = None
-        best_name = None
-        best_adduct = None
-        best_formula = None
         candidates_raw: list[dict] = []
 
         if not uses_rt:
@@ -400,11 +396,6 @@ def run_lc(
                         }
                     )
 
-                    if best_ppm is None or ppm < best_ppm:
-                        best_ppm = ppm
-                        best_name = name
-                        best_adduct = adduct_label
-                        best_formula = formula
         else:
             rt_val = float(features.iloc[i_feat][rt_col] - rt_shift)
             rel_mz = np.abs(lib_mz_array - mz) / lib_mz_array
@@ -434,40 +425,37 @@ def run_lc(
                         }
                     )
 
-                    if best_distance is None or distances[idx_pos] < best_distance:
-                        best_distance = distances[idx_pos]
-                        best_ppm = ppm
-                        best_name = name
-                        best_adduct = adduct_label if adduct_label else None
-                        best_formula = formula
+                    if refine:
+                        candidates_raw[-1]["_rt_error"] = abs(lib_time_array[idx] - rt_val)
 
-        if best_name is None:
-            annotations.append(None)
-            adduct_hits.append(None)
-            ppm_best.append(None)
-            best_formulas.append(None)
-            best_distances.append(None)
-            candidates_all.append(None)
+        candidates_raw.sort(key=lambda c: c["dist"] if uses_rt else c["ppm"])
+        candidates_all.append(candidates_raw or None)
+
+    if refine:
+        rt = features[rt_col].to_numpy()
+        if uses_rt:
+            expanded = _refine_lc_ref(
+                candidates_all, mz_array, rt, ion_mode, mz_diff, time_range,
+                max_ppm_increase, max_rt_increase,
+            )
         else:
-            annotations.append(best_name)
-            adduct_hits.append(best_adduct)
-            ppm_best.append(best_ppm)
-            best_formulas.append(best_formula)
-            if not uses_rt:
-                best_distances.append(best_ppm)
-            else:
-                best_distances.append(best_distance)
-            if uses_rt:
-                candidates_all.append(sorted(candidates_raw, key=lambda c: c["dist"]))
-            else:
-                candidates_all.append(sorted(candidates_raw, key=lambda c: c["ppm"]))
+            _refine_lc(candidates_all, rt, time_range, max_ppm_increase)
 
-    features["annotation"] = annotations
-    features["adduct"] = adduct_hits
-    features["ppm_error"] = ppm_best
-    features["formula"] = best_formulas
-    features["distance"] = best_distances
+    best = [cs[0] if cs else {} for cs in candidates_all]
+    features["annotation"] = [c.get("name") for c in best]
+    features["adduct"] = [c.get("adduct") for c in best]
+    features["ppm_error"] = [c.get("ppm") for c in best]
+    features["formula"] = [c.get("formula") for c in best]
+    features["distance"] = [c.get("dist" if uses_rt else "ppm") for c in best]
     features["candidates"] = candidates_all
+    if refine:
+        features["ion_support"] = [c.get("ion_support", 0) for c in best]
+        features["ion_list"] = [c.get("ion_list") for c in best]
+        if uses_rt:
+            features["annotation_source"] = "reference"
+            if expanded:
+                features.loc[expanded, "annotation_source"] = "adduct_expansion"
+                features = pd.concat([features.drop(index=expanded), features.loc[expanded]])
 
     out = features.dropna(subset=["annotation"]).reset_index(drop=True)
 

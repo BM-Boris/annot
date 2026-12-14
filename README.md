@@ -39,7 +39,7 @@ results_gc = run_gc(
 
 ## Input expectations
 
-- LC-MS: tabular file (CSV/TSV) with at least an `mz` column; add `rt` when using the RT-aware `lib="annot"` mode or a user library with populated RT.
+- LC-MS: provide `mz`. Include `rt` (seconds) for libraries with RT or to enable adduct refinement.
 - GC-MS: tabular file with `mz` and `rt` columns (RT in seconds).
 - Columns are selected by name via `mz_col` / `rt_col`.
 - Returned tables contain matched rows only. Extra input columns are not included in the output.
@@ -48,9 +48,10 @@ results_gc = run_gc(
 
 - `lib="hmdb"` and `lib="t3db"` match feature m/z to monoisotopic masses and common adducts (pos: `[M+H]+`, `[M+Na]+`, `[M+NH4]+`, `[M+K]+`; neg: `[M-H]-`, `[M-2H]2-`, `[M+Cl]-`). Restrict adducts with `adducts=["[M+H]+", ...]`.
 - `lib="annot"` uses the internal LC library (`annot/data/lc_lib.csv`) with observed RTs; matches on both m/z and RT.
-- RT shift handling: `shift="auto"` infers a shift using Glutamine; provide a float (seconds) to override.
-- Tolerances: `mz_diff` is a relative tolerance (default 5e-6), `time_diff` is relative RT tolerance (default 0.05). RT matches must also be less than 45 seconds apart after shift correction.
-- Output columns include: selected `mz`/`rt` columns, `annotation` (best hit), `adduct`, `ppm_error`, `formula`, `distance` (matching score), and `candidates` (all hits within tolerances).
+- Matching: `mz_diff=5e-6` (5 ppm), `time_diff=0.05` (5% RT). RT error must also be under 45 seconds after shift correction. For Annot, `shift="auto"` uses Glutamine; a numeric shift is in seconds.
+- **Refinement:** With feature RT, `run_lc` reranks candidates by default using other adducts within `time_range=2.0` seconds. Maximum extra error vs. the original top hit: `max_ppm_increase=1.0` ppm and, for RT libraries, `max_rt_increase=2.0` seconds. Set `refine=False` to disable.
+- **Expansion:** With library RT, refinement also looks for adducts among unmatched peaks. `annotation_source` distinguishes `reference` from `adduct_expansion`. Inferred hits use predicted m/z for ppm and leave `distance` blank.
+- Output: `mz`, `rt` (when used), `annotation`, `adduct`, `ppm_error`, `formula`, `distance`, `candidates`. Refinement adds the count (`ion_support`) and list (`ion_list`) of other adducts.
 
 ## GC-MS annotation
 
@@ -83,7 +84,7 @@ results_gc = run_gc("features_gc.csv", sep=",", library_path="my_gc.csv")
 - LC: required `mz`, `name`; optional `rt`, `adduct`, `formula`. Populated `rt` enables RT matching; absent or entirely blank `rt` means m/z-only matching. Partially missing RT is rejected.
 - GC: required `mz`, `rt`, `name`, `ion`. Use ion labels such as `mz0`, `mz1`, `mz2`; existing grouping rules apply.
 - Column order does not matter. `mz` is ion m/z, not neutral mass; `rt` is in seconds. Numeric values must be finite and positive; names and GC ion labels must be non-empty.
-- For LC, `library_path` overrides `lib`. `ion_mode` and `adducts` do not filter or generate ions; optional `adduct` and `formula` values are copied to the output.
+- For LC, `library_path` overrides `lib`. Direct matches ignore `ion_mode` and `adducts`. Refinement requires `adduct` labels; `ion_mode` sets the polarity for expansion.
 - `shift="auto"` uses zero for user libraries; set a numeric shift in seconds to correct RT drift.
 
 ## Tips
