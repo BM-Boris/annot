@@ -7,7 +7,7 @@ Web app: [annot.dev](https://annot.dev)
 ## Installation
 
 ```bash
-pip install git+https://github.com/BM-Boris/annot.git
+pip install annot-ms
 ```
 
 Requires Python 3.10+, `pandas`, `numpy`, and `tqdm` (installed automatically).
