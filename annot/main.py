@@ -3,7 +3,7 @@ import numpy as np
 from tqdm import tqdm
 from importlib import resources
 
-from ._refine import _ADDUCTS, _refine_lc, _refine_lc_ref
+from ._refine import _lc_adducts, _refine_lc, _refine_lc_ref
 
 
 def _read_csv_with_fallback(path) -> pd.DataFrame:
@@ -135,7 +135,10 @@ def run_lc(
     refine: bool = True,
     time_range: float = 2.0,
     max_ppm_increase: float = 1.0,
-    max_rt_increase: float = 2.0,
+    max_rt_increase: float | None = None,
+    *,
+    max_rt_error: float = 45.0,
+    extra_adducts: dict[str, tuple[float, int]] | None = None,
 ) -> pd.DataFrame:
     """
     Annotate LC-MS data by matching m/z features to a mass-only library
@@ -156,15 +159,14 @@ def run_lc(
     mz_diff : float, default 5e-6
         Maximum allowed relative m/z difference for a match.
     time_diff : float, default 0.05
-        Maximum allowed relative RT difference when matching RT, also capped
-        at 45 seconds after shift correction.
+        Maximum relative RT difference, also capped by max_rt_error.
     ion_mode : {"pos", "neg"}, default "pos"
         Ionization mode:
           - "pos": positive ESI, uses [M+H]+, [M+Na]+, [M+NH4]+, [M+K]+ by default.
           - "neg": negative ESI, uses [M-H]-, [M-2H]2-, and [M+Cl]- by default.
     adducts : list of str or None, default None
-        Subset of adducts to use. If None, all defaults for the given ion_mode are used.
-        Only used for bundled mass-only libraries; user ion m/z is matched directly.
+        Subset of default adducts for HMDB/T3DB and RT library expansion.
+        Reference ion m/z values are matched directly.
     lib : {"hmdb", "t3db", "annot"}, default "hmdb"
         Which bundled LC library to use. Overridden by library_path.
     shift : {"auto", float}, default "auto"
@@ -180,8 +182,13 @@ def run_lc(
         Maximum RT difference in seconds between supporting features.
     max_ppm_increase : float, default 1.0
         Maximum extra mass error in ppm relative to the original top hit.
-    max_rt_increase : float, default 2.0
-        Maximum extra RT error in seconds for RT-based matches.
+    max_rt_increase : float or None, default None
+        Optional limit on extra RT error in seconds when reranking direct matches.
+    max_rt_error : float, default 45.0
+        Absolute RT tolerance in seconds after shift correction.
+    extra_adducts : dict or None, default None
+        Add to the selected adducts using label: (mass shift in Da, absolute charge),
+        e.g. {"[M+2H]2+": (2.014552, 2)}.
 
     Returns
     -------
@@ -206,6 +213,8 @@ def run_lc(
 
     lib_lc = _load_user_library(library_path) if lib == "custom" else None
     uses_rt = lib == "annot" or (lib_lc is not None and "rt" in lib_lc.columns)
+    if uses_rt and not 0 < max_rt_error < np.inf:
+        raise ValueError("max_rt_error must be finite and positive.")
 
     if not uses_rt:
         print(f"[LC] Library: {lib.upper()}, ion_mode={ion_mode}, mz_diff={mz_diff}")
@@ -230,11 +239,16 @@ def run_lc(
     if refine:
         if not np.isfinite(features[rt_col]).all():
             raise ValueError("RT must contain finite numeric values.")
-        if not all(np.isfinite(x) and x >= 0 for x in
-                   (time_range, max_ppm_increase, max_rt_increase)):
+        tolerances = (time_range, max_ppm_increase)
+        if max_rt_increase is not None:
+            tolerances += (max_rt_increase,)
+        if not all(np.isfinite(x) and x >= 0 for x in tolerances):
             raise ValueError("Refinement tolerances must be finite and non-negative.")
         if not 0 < mz_diff < 1:
             raise ValueError("mz_diff must be between 0 and 1.")
+
+    if lib in {"hmdb", "t3db"} or (uses_rt and refine):
+        used_adducts = _lc_adducts(ion_mode, adducts, extra_adducts)
 
     mz_array = features[mz_col].to_numpy()
 
@@ -299,24 +313,11 @@ def run_lc(
 
     # Configure adducts (mass-only LC modes)
     if lib in {"hmdb", "t3db"}:
-        default_adducts = _ADDUCTS[ion_mode]
-
-        if adducts is not None:
-            used_adducts = {k: v for k, v in default_adducts.items() if k in adducts}
-            if not used_adducts:
-                raise ValueError(
-                    f"None of the requested adducts {adducts} are valid. "
-                    f"Allowed adducts: {list(default_adducts.keys())}"
-                )
-        else:
-            used_adducts = default_adducts
-
         # Precompute theoretical m/z for each adduct (оптимизация пункта 7)
         theo_mz_by_adduct: dict[str, np.ndarray] = {}
         for adduct_name, (mass_shift, charge) in used_adducts.items():
             theo_mz_by_adduct[adduct_name] = (lib_mz_array + mass_shift) / charge
     else:
-        used_adducts = None
         theo_mz_by_adduct = {"": lib_mz_array} if not uses_rt else {}
 
     # RT shift for annot library
@@ -365,6 +366,8 @@ def run_lc(
             rt_shift = float(shift)
             print(f"[LC] Manual RT shift applied: {rt_shift} sec")
 
+    if uses_rt:
+        rt_tolerance = np.minimum(time_diff, max_rt_error / lib_time_array)
     candidates_all: list[list[dict] | None] = []
 
     for i_feat, mz in enumerate(tqdm(mz_array,disable=not show_progress)):
@@ -401,7 +404,7 @@ def run_lc(
             rel_mz = np.abs(lib_mz_array - mz) / lib_mz_array
             rel_rt = np.abs(lib_time_array - rt_val) / lib_time_array
             matched_indices = np.where(
-                (rel_mz < mz_diff) & (rel_rt < np.minimum(time_diff, 45 / lib_time_array))
+                (rel_mz < mz_diff) & (rel_rt < rt_tolerance)
             )[0]
 
             if matched_indices.size > 0:
@@ -435,7 +438,7 @@ def run_lc(
         rt = features[rt_col].to_numpy()
         if uses_rt:
             expanded = _refine_lc_ref(
-                candidates_all, mz_array, rt, ion_mode, mz_diff, time_range,
+                candidates_all, mz_array, rt, ion_mode, used_adducts, mz_diff, time_range,
                 max_ppm_increase, max_rt_increase,
             )
         else:

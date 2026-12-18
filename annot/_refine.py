@@ -1,5 +1,7 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from numbers import Integral, Real
+from re import fullmatch
 from warnings import warn
 
 import numpy as np
@@ -28,6 +30,32 @@ _REFERENCE_ADDUCTS = {
     },
     "neg": {"[M+CH3COO]-": (59.013853, 1)},
 }
+
+
+def _lc_adducts(ion_mode, adducts, extra_adducts):
+    defaults = _ADDUCTS[ion_mode]
+    selected = {k: v for k, v in defaults.items() if adducts is None or k in adducts}
+    if extra_adducts is not None:
+        if not isinstance(extra_adducts, dict):
+            raise ValueError("extra_adducts must map adduct labels to (mass shift, charge).")
+        sign = "+" if ion_mode == "pos" else "-"
+        for label, pair in extra_adducts.items():
+            if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+                raise ValueError(f"Expected (mass shift, charge) for {label}.")
+            shift, charge = pair
+            if (not isinstance(shift, Real) or isinstance(shift, bool) or not np.isfinite(shift)
+                    or not isinstance(charge, Integral) or isinstance(charge, bool) or charge < 1):
+                raise ValueError(f"Expected a finite mass shift and positive integer charge for {label}.")
+            match = fullmatch(r"\[M[^\[\]\s]*\](\d*)([+-])", str(label))
+            if not match or match[2] != sign or int(match[1] or 1) != charge:
+                raise ValueError(f"Invalid adduct label for {ion_mode} mode and charge {charge}: {label}")
+            known = defaults.get(label) or _REFERENCE_ADDUCTS[ion_mode].get(label)
+            if known and known != (shift, charge):
+                raise ValueError(f"Cannot redefine built-in adduct {label}.")
+            selected[label] = (shift, charge)
+    if not selected:
+        raise ValueError(f"No valid adducts selected. Default adducts: {list(defaults)}")
+    return selected
 
 
 def _distinct_support(options):
@@ -77,10 +105,9 @@ def _refine_lc(candidates, rt, time_range, max_ppm_increase):
         cs.sort(key=lambda c: (c["ppm"] > limit, -c["ranking_support"], c["ppm"]))
 
 
-def _refine_lc_ref(candidates, mz, rt, ion_mode, mz_diff, time_range,
+def _refine_lc_ref(candidates, mz, rt, ion_mode, target, mz_diff, time_range,
                    max_ppm_increase, max_rt_increase):
-    target = _ADDUCTS[ion_mode]
-    source = {**target, **_REFERENCE_ADDUCTS[ion_mode]}
+    source = {**_ADDUCTS[ion_mode], **_REFERENCE_ADDUCTS[ion_mode], **target}
     aliases = {a[1:a.index("]")]: a for a in source}
     aliases.update({a: a for a in source})
     order = np.argsort(mz)
@@ -129,9 +156,9 @@ def _refine_lc_ref(candidates, mz, rt, ion_mode, mz_diff, time_range,
             c["adduct_list"] = sorted(cache[a])
 
         ppm_limit = cs[0]["ppm"] + max_ppm_increase
-        rt_limit = cs[0]["_rt_error"] + max_rt_increase
+        rt_limit = None if max_rt_increase is None else cs[0]["_rt_error"] + max_rt_increase
         cs.sort(key=lambda c: (
-            c["ppm"] > ppm_limit or c["_rt_error"] > rt_limit,
+            c["ppm"] > ppm_limit or (rt_limit is not None and c["_rt_error"] > rt_limit),
             -c["adduct_support"], c["dist"],
         ))
         for c in cs:

@@ -46,10 +46,11 @@ results_gc = run_gc(
 
 ## LC-MS annotation
 
-- `lib="hmdb"` and `lib="t3db"` match feature m/z to monoisotopic masses and common adducts (pos: `[M+H]+`, `[M+Na]+`, `[M+NH4]+`, `[M+K]+`; neg: `[M-H]-`, `[M-2H]2-`, `[M+Cl]-`). Restrict adducts with `adducts=["[M+H]+", ...]`.
+- `lib="hmdb"` and `lib="t3db"` match feature m/z to monoisotopic masses and common adducts (pos: `[M+H]+`, `[M+Na]+`, `[M+NH4]+`, `[M+K]+`; neg: `[M-H]-`, `[M-2H]2-`, `[M+Cl]-`).
+- Restrict defaults with `adducts=["[M+H]+"]` or extend any selection with `extra_adducts={"[M+2H]2+": (2.014552, 2)}` (mass shift in Da, absolute charge). Both apply to HMDB/T3DB and RT library expansion.
 - `lib="annot"` uses the internal LC library (`annot/data/lc_lib.csv`) with observed RTs; matches on both m/z and RT.
-- Matching: `mz_diff=5e-6` (5 ppm), `time_diff=0.05` (5% RT). RT error must also be under 45 seconds after shift correction. For Annot, `shift="auto"` uses Glutamine; a numeric shift is in seconds.
-- **Refinement:** With feature RT, `run_lc` reranks candidates by default using other adducts within `time_range=2.0` seconds. Maximum extra error vs. the original top hit: `max_ppm_increase=1.0` ppm and, for RT libraries, `max_rt_increase=2.0` seconds. Set `refine=False` to disable.
+- Matching: `mz_diff=5e-6` (5 ppm), `time_diff=0.05` (5% RT), capped at `max_rt_error=45.0` seconds after shift correction. For Annot, `shift="auto"` uses Glutamine; a numeric shift is in seconds.
+- **Refinement:** With feature RT, `run_lc` reranks candidates using other adducts within `time_range=2.0` seconds. Extra error vs. the original top hit is limited to `max_ppm_increase=1.0` ppm; `max_rt_increase=None` adds no further RT limit. Set `refine=False` to disable.
 - **Expansion:** With library RT, refinement also looks for adducts among unmatched peaks. `annotation_source` distinguishes `reference` from `adduct_expansion`. Inferred hits use predicted m/z for ppm and leave `distance` blank.
 - Output: `mz`, `rt` (when used), `annotation`, `adduct`, `ppm_error`, `formula`, `distance`, `candidates`. Refinement counts (`adduct_support`) and lists (`adduct_list`) other co-eluting adducts.
 
